@@ -161,14 +161,14 @@ parentPort?.on('message', async (filePath: string) => {
                 if (metadata.common.artist) artist = metadata.common.artist;
                 else missingTags.push('Artist');
 
-                if (metadata.common.albumartist) albumArtist = metadata.common.albumartist;
+                if (metadata.common.albumArtist) albumArtist = metadata.common.albumArtist;
 
                 if (metadata.common.album) album = metadata.common.album;
                 else missingTags.push('Album');
 
                 if (!hasCoverArtMetadata(metadata)) missingTags.push('Cover Art');
                 if (!hasSyncedLyricsMetadata(metadata)) missingTags.push('Synced Lyrics');
-                if (!metadata.common.genre || metadata.common.genre.length === 0)
+                if (!metadata.common.genres || metadata.common.genres.length === 0)
                     missingTags.push('Genre');
                 if (!metadata.common.year && !metadata.common.date) missingTags.push('Year');
             } else {
