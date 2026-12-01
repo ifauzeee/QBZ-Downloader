@@ -5,7 +5,7 @@
 - **`src/`** — ESM Node.js/TypeScript backend (NodeNext modules). Entry: `src/index.ts`
 - **`client/`** — React 18 + Vite + Tailwind frontend (built to `src/services/dashboard/public/`)
 - **`electron/`** — Electron shell (`main.cjs` starts backend via dynamic import, loads dashboard)
-- **`scripts/`** — build helpers (sync-version, rebuild-electron-native, bundle-binaries)
+- **`scripts/`** — build helpers (sync-version, rebuild-electron-native, bundle-binaries, desktop-run)
 - **`bin/`** — platform binaries (ffmpeg, fpcalc), populated on demand by `scripts/bundle-binaries.cjs` when packaging locally
 
 ## Version sync
@@ -25,8 +25,21 @@ This also updates the README badge and CHANGELOG top entry. **Do not bump versio
 npm run build:full   # sync-version → client npm ci + build → tsc + copy-assets
 ```
 
-Then `scripts/rebuild-electron-native.cjs` rebuilds `better-sqlite3` for Electron's Node ABI
-(`npm run desktop:start` does this for you).
+Then `npm run desktop:start` builds and launches the desktop app from source;
+`npm run desktop:run` launches without rebuilding. `scripts/desktop-run.cjs` hands
+the `bin/<platform>-<arch>/` paths to Electron through `QBZ_FFMPEG_PATH` and
+`QBZ_FPCALC_PATH`, because Electron resolves binaries from `resourcesPath` and
+PATH, never from the repository `bin/`.
+
+`better-sqlite3` 13 ships NAPI prebuilds that load unchanged in Electron, so no
+native rebuild is needed. `scripts/rebuild-electron-native.cjs`
+(`npm run desktop:rebuild`) stays for a native module that does need an
+ABI-specific build; on Windows it requires Visual Studio Build Tools.
+
+npm 12 blocks package install scripts by default, so `ffmpeg-static` never
+downloads its binary and `npm run bundle-binaries` skips ffmpeg with only a
+warning. Run `npm install-scripts approve ffmpeg-static` once before bundling on
+npm 12+.
 
 ## Tests
 
@@ -104,6 +117,6 @@ When editing a ruleset over REST, the review rule type is `pull_request` (not `r
 
 ## Dependencies with quirks
 
-- `better-sqlite3` must be rebuilt for each Electron version (handled by `scripts/rebuild-electron-native.cjs` with multi-path fallback to find `@electron/rebuild`)
+- `better-sqlite3` 13 ships NAPI prebuilds, so Node and Electron load the same binary and `desktop:rebuild` is not needed; the script remains for native modules that need an ABI-specific build (and needs Visual Studio Build Tools on Windows)
 - `ffmpeg-static` provides ffmpeg path at runtime; `scripts/bundle-binaries.cjs` copies it into `bin/` only when someone packages the app locally
 - `electron-builder` is still a devDependency, but nothing configures or invokes it anymore
