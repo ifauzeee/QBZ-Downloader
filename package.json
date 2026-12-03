@@ -60,8 +60,7 @@
   },
   "homepage": "https://github.com/ifauzeee/QBZ-Downloader#readme",
   "overrides": {
-    "brace-expansion": "5.0.12",
-    "tar": "^8.1.0"
+    "brace-expansion": "5.0.12"
   },
   "engines": {
     "node": ">=22.22.0"
@@ -98,7 +97,6 @@
     "@vitest/coverage-v8": "^5.1.2",
     "copyfiles": "^2.4.1",
     "electron": "^45.5.0",
-    "electron-builder": "^26.18.0",
     "eslint": "^10.15.0",
     "globals": "^17.14.0",
     "husky": "^9.1.7",
