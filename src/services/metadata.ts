@@ -7,6 +7,73 @@ import { Track, Album, Artist, LyricsResult } from '../types/qobuz.js';
 
 const LYRICS_KEYS = new Set(['LYRICS', 'SYNCEDLYRICS', 'UNSYNCEDLYRICS', 'UNSYNCED LYRICS']);
 
+// Chunk size for streaming FLAC audio frames when rewriting the metadata header.
+const FLAC_COPY_CHUNK = 1024 * 1024;
+
+interface VorbisCommentBlock {
+    body: Buffer;
+    headerByte: number;
+    blockStart: number;
+    blockEnd: number;
+    fileSize: number;
+}
+
+/**
+ * Walk the FLAC metadata block headers and read only the VORBIS_COMMENT
+ * block. The audio frames are never loaded.
+ */
+function locateVorbisCommentBlock(filePath: string): VorbisCommentBlock | null {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        const fileSize = fs.fstatSync(fd).size;
+        const header = Buffer.alloc(4);
+        if (fs.readSync(fd, header, 0, 4, 0) !== 4) return null;
+        if (header.toString('ascii') !== 'fLaC') return null;
+
+        let pos = 4;
+        let lastBlock = false;
+        while (!lastBlock && pos + 4 <= fileSize) {
+            if (fs.readSync(fd, header, 0, 4, pos) !== 4) return null;
+            const headerByte = header[0]!;
+            const blockType = headerByte & 0x7f;
+            lastBlock = (headerByte & 0x80) !== 0;
+            const blockSize = header.readUIntBE(1, 3);
+            const blockEnd = pos + 4 + blockSize;
+
+            if (blockType === 4) {
+                if (blockEnd > fileSize) return null;
+                const body = Buffer.alloc(blockSize);
+                if (fs.readSync(fd, body, 0, blockSize, pos + 4) !== blockSize) return null;
+                return { body, headerByte, blockStart: pos, blockEnd, fileSize };
+            }
+
+            pos = blockEnd;
+        }
+        return null;
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+function writeFully(fd: number, buf: Buffer): void {
+    let off = 0;
+    while (off < buf.length) {
+        off += fs.writeSync(fd, buf, off, buf.length - off);
+    }
+}
+
+function copyFileRange(src: number, dst: number, start: number, end: number): void {
+    if (end <= start) return;
+    const chunk = Buffer.allocUnsafe(Math.min(FLAC_COPY_CHUNK, end - start));
+    let pos = start;
+    while (pos < end) {
+        const n = fs.readSync(src, chunk, 0, Math.min(chunk.length, end - pos), pos);
+        if (n === 0) throw new Error('Unexpected end of FLAC file');
+        writeFully(dst, chunk.subarray(0, n));
+        pos += n;
+    }
+}
+
 // A FLAC metadata block length is a 24-bit field, so a METADATA_BLOCK_PICTURE
 // body (picture data plus its header fields) cannot exceed 16 MiB. Qobuz "max"
 // covers are often ~20 MB, and ffmpeg drops an oversized picture silently
@@ -1036,97 +1103,87 @@ export class MetadataService {
 
         if (entries.length === 0) return;
 
-        const data = fs.readFileSync(filePath);
-        if (data.toString('ascii', 0, 4) !== 'fLaC') return;
+        const located = locateVorbisCommentBlock(filePath);
+        if (!located) return;
+        const { body, headerByte, blockStart, blockEnd, fileSize } = located;
 
-        let pos = 4;
-        let lastBlock = false;
+        // parse existing Vorbis comments, dropping old lyrics entries
+        let p = 0;
+        if (p + 4 > body.length) return;
+        const vendorLen = body.readUInt32LE(p);
+        p += 4 + vendorLen;
+        if (p > body.length) return;
+        if (p + 4 > body.length) return;
+        const numComments = body.readUInt32LE(p);
+        p += 4;
 
-        while (!lastBlock && pos < data.length) {
-            const blockType = data[pos]! & 0x7f;
-            lastBlock = (data[pos]! & 0x80) !== 0;
-            const blockSize = data.readUIntBE(pos + 1, 3);
-            const blockEnd = pos + 4 + blockSize;
+        const kept: Buffer[] = [];
+        for (let i = 0; i < numComments; i++) {
+            if (p + 4 > body.length) break;
+            const commentLen = body.readUInt32LE(p);
+            p += 4;
+            if (p + commentLen > body.length) break;
+            const commentStr = body.toString('utf8', p, p + commentLen);
+            const eqIdx = commentStr.indexOf('=');
+            const key = eqIdx > 0 ? commentStr.slice(0, eqIdx) : '';
 
-            if (blockType === 4) {
-                const body = data.slice(pos + 4, blockEnd);
-
-                // parse existing Vorbis comments, dropping old lyrics entries
-                let p = 0;
-                if (p + 4 > body.length) return;
-                const vendorLen = body.readUInt32LE(p);
-                p += 4 + vendorLen;
-                if (p > body.length) return;
-                if (p + 4 > body.length) return;
-                const numComments = body.readUInt32LE(p);
-                p += 4;
-
-                const kept: Buffer[] = [];
-                for (let i = 0; i < numComments; i++) {
-                    if (p + 4 > body.length) break;
-                    const commentLen = body.readUInt32LE(p);
-                    p += 4;
-                    if (p + commentLen > body.length) break;
-                    const commentStr = body.toString('utf8', p, p + commentLen);
-                    const eqIdx = commentStr.indexOf('=');
-                    const key = eqIdx > 0 ? commentStr.slice(0, eqIdx) : '';
-
-                    if (LYRICS_KEYS.has(key)) {
-                        p += commentLen;
-                        continue;
-                    }
-
-                    const lenBuf = Buffer.alloc(4);
-                    lenBuf.writeUInt32LE(commentLen);
-                    kept.push(lenBuf, body.slice(p, p + commentLen));
-                    p += commentLen;
-                }
-
-                // append fresh lyrics entries
-                for (const entry of entries) {
-                    const comment = `${entry.key}=${entry.value}`;
-                    const commentBuf = Buffer.from(comment, 'utf8');
-                    const lenBuf = Buffer.alloc(4);
-                    lenBuf.writeUInt32LE(commentBuf.length);
-                    kept.push(lenBuf, commentBuf);
-                }
-
-                // rebuild Vorbis comment body
-                const vendorLenBuf = body.slice(0, 4);
-                const vendorStrBuf = body.slice(4, 4 + body.readUInt32LE(0));
-                const numBuf = Buffer.alloc(4);
-                numBuf.writeUInt32LE(kept.length / 2);
-                const newBody = Buffer.concat([vendorLenBuf, vendorStrBuf, numBuf, ...kept]);
-
-                // update metadata block header with new size
-                const newSize = newBody.length;
-                const sizeBuf = Buffer.alloc(3);
-                sizeBuf.writeUIntBE(newSize, 0, 3);
-
-                const newData = Buffer.concat([
-                    data.slice(0, pos),
-                    Buffer.from([data[pos]!, ...sizeBuf]),
-                    newBody,
-                    data.slice(blockEnd)
-                ]);
-
-                const tmp = `${filePath}.lrc-${Date.now()}.tmp`;
-                fs.writeFileSync(tmp, newData);
-                try {
-                    fs.renameSync(tmp, filePath);
-                } catch {
-                    try {
-                        fs.unlinkSync(tmp);
-                    } catch {
-                        /* ignore */
-                    }
-                    throw new Error('Failed to write lyrics to FLAC');
-                }
-
-                return;
+            if (LYRICS_KEYS.has(key)) {
+                p += commentLen;
+                continue;
             }
 
-            pos += 4 + blockSize;
+            const lenBuf = Buffer.alloc(4);
+            lenBuf.writeUInt32LE(commentLen);
+            kept.push(lenBuf, body.subarray(p, p + commentLen));
+            p += commentLen;
+        }
+
+        // append fresh lyrics entries
+        for (const entry of entries) {
+            const comment = `${entry.key}=${entry.value}`;
+            const commentBuf = Buffer.from(comment, 'utf8');
+            const lenBuf = Buffer.alloc(4);
+            lenBuf.writeUInt32LE(commentBuf.length);
+            kept.push(lenBuf, commentBuf);
+        }
+
+        // rebuild Vorbis comment body
+        const vendorLenBuf = body.subarray(0, 4);
+        const vendorStrBuf = body.subarray(4, 4 + body.readUInt32LE(0));
+        const numBuf = Buffer.alloc(4);
+        numBuf.writeUInt32LE(kept.length / 2);
+        const newBody = Buffer.concat([vendorLenBuf, vendorStrBuf, numBuf, ...kept]);
+
+        // new metadata block header with the new size
+        const sizeBuf = Buffer.alloc(3);
+        sizeBuf.writeUIntBE(newBody.length, 0, 3);
+        const newBlock = Buffer.concat([Buffer.from([headerByte, ...sizeBuf]), newBody]);
+
+        // Stream the file into a temp copy instead of buffering it: hi-res
+        // tracks run to hundreds of MB, and only the comment block changes.
+        const tmp = `${filePath}.lrc-${Date.now()}.tmp`;
+        try {
+            const src = fs.openSync(filePath, 'r');
+            try {
+                const out = fs.openSync(tmp, 'w');
+                try {
+                    copyFileRange(src, out, 0, blockStart);
+                    writeFully(out, newBlock);
+                    copyFileRange(src, out, blockEnd, fileSize);
+                } finally {
+                    fs.closeSync(out);
+                }
+            } finally {
+                fs.closeSync(src);
+            }
+            fs.renameSync(tmp, filePath);
+        } catch {
+            try {
+                fs.unlinkSync(tmp);
+            } catch {
+                /* ignore */
+            }
+            throw new Error('Failed to write lyrics to FLAC');
         }
     }
 
