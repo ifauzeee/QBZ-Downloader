@@ -34,7 +34,9 @@ PATH, never from the repository `bin/`.
 `better-sqlite3` 13 ships NAPI prebuilds that load unchanged in Electron, so no
 native rebuild is needed. `scripts/rebuild-electron-native.cjs`
 (`npm run desktop:rebuild`) stays for a native module that does need an
-ABI-specific build; on Windows it requires Visual Studio Build Tools.
+ABI-specific build; on Windows it requires Visual Studio Build Tools. It needs
+`@electron/rebuild`, which is no longer installed (it came with
+electron-builder): run `npm install --no-save @electron/rebuild` first.
 
 npm 12 blocks package install scripts by default, so `ffmpeg-static` never
 downloads its binary and `npm run bundle-binaries` skips ffmpeg with only a
@@ -119,4 +121,4 @@ When editing a ruleset over REST, the review rule type is `pull_request` (not `r
 
 - `better-sqlite3` 13 ships NAPI prebuilds, so Node and Electron load the same binary and `desktop:rebuild` is not needed; the script remains for native modules that need an ABI-specific build (and needs Visual Studio Build Tools on Windows)
 - `ffmpeg-static` provides ffmpeg path at runtime; `scripts/bundle-binaries.cjs` copies it into `bin/` only when someone packages the app locally
-- `electron-builder` is still a devDependency, but nothing configures or invokes it anymore
+- `electron-builder` was removed from devDependencies. It was unused, and its `tar` dependency carried high-severity advisories that `npm audit` in CI rejects; the only patched `tar` (8.x) breaks `node-gyp`, so overriding it was not an option. Building an installer locally means installing it on demand (`npx electron-builder`)

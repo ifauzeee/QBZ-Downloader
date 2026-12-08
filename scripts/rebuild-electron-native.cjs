@@ -51,6 +51,7 @@ const rebuildCli = findRebuildCli();
 
 if (!rebuildCli) {
     console.error('Could not locate @electron/rebuild/cli.js in node_modules.');
+    console.error('Install it first: npm install --no-save @electron/rebuild');
     process.exit(1);
 }
 
