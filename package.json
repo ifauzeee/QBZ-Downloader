@@ -92,11 +92,11 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/cheerio": "^0.22.35",
     "@types/express": "^5.0.6",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/supertest": "^7.2.1",
     "@vitest/coverage-v8": "^5.1.2",
     "copyfiles": "^2.4.1",
-    "electron": "^45.6.1",
+    "electron": "^45.7.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
     "husky": "^9.1.7",
@@ -104,7 +104,7 @@
     "supertest": "^7.3.2",
     "typedoc": "^0.28.20",
     "typescript": "~5.9.3",
-    "typescript-eslint": "^8.74.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^5.0.0"
   }
 }
