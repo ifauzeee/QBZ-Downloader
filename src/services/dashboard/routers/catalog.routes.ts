@@ -232,7 +232,19 @@ router.get('/stream/:id', async (req: Request, res: Response) => {
 
 router.get('/playlists/watched', async (req: Request, res: Response) => {
     try {
-        res.json(databaseService.getWatchedPlaylists());
+        // Mapped here, not in the database layer: the watcher and config backups
+        // read the raw column names.
+        res.json(
+            databaseService.getWatchedPlaylists().map((p) => ({
+                id: p.id,
+                playlistId: p.playlist_id,
+                title: p.title,
+                quality: p.quality,
+                intervalHours: p.interval_hours,
+                lastSyncedAt: p.last_synced_at,
+                createdAt: p.created_at
+            }))
+        );
     } catch (error: unknown) {
         res.status(500).json({ error: (error as Error).message });
     }
