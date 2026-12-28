@@ -187,6 +187,17 @@ vi.mock('../database/index.js', () => ({
         addLibraryFile: vi.fn(),
         getAlbum: vi.fn().mockReturnValue(null),
         hasTrack: vi.fn().mockReturnValue(false),
+        getWatchedPlaylists: vi.fn(() => [
+            {
+                id: 'pl-1',
+                playlist_id: 'pl-1',
+                title: 'Watched Playlist',
+                quality: 27,
+                interval_hours: 12,
+                last_synced_at: '2026-01-02T03:04:05.000Z',
+                created_at: '2026-01-01 00:00:00'
+            }
+        ]),
         getPluginConfigs: vi.fn().mockReturnValue([]),
         getPluginConfig: vi.fn((id: string) => ({
             id,
@@ -516,6 +527,25 @@ describe('Dashboard API Routes', () => {
 
             expect(res.status).toBe(400);
             expect(res.body.error).toContain('Query');
+        });
+    });
+
+    describe('GET /api/playlists/watched', () => {
+        it('should return watched playlists in the shape the client reads', async () => {
+            const res = await request(app).get('/api/playlists/watched');
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual([
+                {
+                    id: 'pl-1',
+                    playlistId: 'pl-1',
+                    title: 'Watched Playlist',
+                    quality: 27,
+                    intervalHours: 12,
+                    lastSyncedAt: '2026-01-02T03:04:05.000Z',
+                    createdAt: '2026-01-01 00:00:00'
+                }
+            ]);
         });
     });
 
