@@ -1,5 +1,5 @@
 import { createAxiosInstance } from '../utils/http.js';
-import * as cheerio from 'cheerio';
+import { parse, type DefaultTreeAdapterTypes } from 'parse5';
 import { logger } from '../utils/logger.js';
 
 import { AxiosInstance } from 'axios';
@@ -41,6 +41,24 @@ interface ProcessedLyrics {
     instrumental?: boolean;
     offset?: number;
     error?: string;
+}
+
+type HtmlNode = DefaultTreeAdapterTypes.Node;
+
+function findLyricsContainers(node: HtmlNode): HtmlNode[] {
+    if (
+        'attrs' in node &&
+        node.attrs.some((attr) => attr.name === 'data-lyrics-container' && attr.value === 'true')
+    ) {
+        return [node];
+    }
+    return 'childNodes' in node ? node.childNodes.flatMap(findLyricsContainers) : [];
+}
+
+function textOf(node: HtmlNode): string {
+    if (node.nodeName === 'br') return '\n';
+    if ('value' in node) return node.value;
+    return 'childNodes' in node ? node.childNodes.map(textOf).join('') : '';
 }
 
 class LyricsProvider {
@@ -145,15 +163,10 @@ class LyricsProvider {
             const pageRes = await this.client.get(songUrl, {
                 headers: { 'User-Agent': this.userAgent }
             });
-            const $ = cheerio.load(pageRes.data);
-
-            let lyrics = '';
-            $('[data-lyrics-container="true"]').each((i, elem) => {
-                $(elem).find('br').replaceWith('\n');
-                lyrics += $(elem).text() + '\n\n';
-            });
-
-            lyrics = lyrics.trim();
+            const lyrics = findLyricsContainers(parse(pageRes.data))
+                .map(textOf)
+                .join('\n\n')
+                .trim();
 
             if (lyrics) {
                 return {
